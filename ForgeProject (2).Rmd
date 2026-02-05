@@ -1,0 +1,246 @@
+---
+title: "Forge Project"
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+library(dplyr)
+library(ggplot2)
+library(haven)
+library(shiny)
+library(dplyr)
+library(ggplot2)
+library(broom)
+library(forcats)
+library(scales)
+library(tidyverse)
+library(rsconnect)
+library(ggalluvial)
+```
+
+
+```{r}
+demo <- read.csv("C:/Users/bithy/Downloads/Forge Project/DEMO_L.csv")
+bmx  <- read.csv("C:/Users/bithy/Downloads/Forge Project/BMX_L.csv")
+bpq  <- read.csv("C:/Users/bithy/Downloads/Forge Project/BPQ_L.csv")
+bpxo <- read.csv("C:/Users/bithy/Downloads/Forge Project/BPXO_L.csv")
+chol <- read.csv("C:/Users/bithy/Downloads/Forge Project/TCHOL_L.csv")
+smq  <- read.csv("C:/Users/bithy/Downloads/Forge Project/SMQ_L.csv")
+
+# Merge step by step
+  mergedraw <- Reduce(function(x, y) merge(x, y, by="SEQN", all=TRUE),
+                   list(demo, bmx, bpxo, bpq, chol, smq))
+```
+
+```{r}
+mergedraw <- mergedraw %>%
+   mutate(
+     RIAGENDR = ifelse(RIAGENDR == 1, "Male",
+                       ifelse(RIAGENDR == 2, "Female", NA)),
+     RIDRETH1 = case_when(
+       RIDRETH1 == 1 ~ "Mexican American",
+       RIDRETH1 == 2 ~ "Other Hispanic",
+       RIDRETH1 == 3 ~ "Non-Hispanic White",
+       RIDRETH1 == 4 ~ "Non-Hispanic Black",
+       RIDRETH1 == 5 ~ "Other/Multi-Racial",
+       TRUE ~ NA_character_
+     ),
+     
+     DMDEDUC2 = case_when(
+       DMDEDUC2 == 1 ~ "Less than 9th grade",
+       DMDEDUC2 == 2 ~ "9–11th grade",
+       DMDEDUC2 == 3 ~ "High school/GED",
+       DMDEDUC2 == 4 ~ "Some college/AA",
+       DMDEDUC2 == 5 ~ "College graduate+",
+       TRUE ~ NA_character_
+     ),
+     
+      DMDMARTZ = case_when(
+       DMDMARTZ == 1 ~ "Married/Living with Partner",
+       DMDMARTZ == 2 ~ "Widowed/Divorced/Seperated",
+       DMDMARTZ == 3 ~ "Never Married",
+       TRUE ~ NA_character_
+     ),
+     
+      SMQ040 = case_when(
+       SMQ040 == 1 ~ "Every day",
+       SMQ040 == 2 ~ "Some days",
+       SMQ040 == 3 ~ "Not at All",
+        TRUE ~ NA_character_
+     ),
+     DMDHRAGZ  = case_when(
+       DMDHRAGZ == 1 ~ "< 20 years",
+       DMDHRAGZ == 2 ~ "20-39 years",
+       DMDHRAGZ == 3 ~ "40-59 years",
+       DMDHRAGZ == 4 ~ "60+ years,", 
+       TRUE ~ NA_character_
+       ),
+     
+   BPQ020 = case_when(
+       BPQ020 == 1 ~ "Yes/High BP",
+       BPQ020 == 2 ~ "No/No High BP")
+        )
+```
+
+  
+```{r}
+merged_clean <- mergedraw %>%
+  select(
+    SEQN, # Participant ID (keep for merging/tracking)
+    RIAGENDR, # Gender 
+    DMDHRAGZ, # Age category
+    RIDRETH1, # Race/Ethnicity
+    DMDEDUC2, # Education level
+    DMDMARTZ, # Marital status
+    SMQ040, # Smoking status
+    BPQ020, #Ever told you had high blood pressure maybe change 
+    LBXTC, # Total cholesterol
+    INDFMPIR, # Family income ratio
+    RIDAGEYR, #Age in years
+    BPQ020,     #Yes or No for blood pressure
+    BMXWT,     #Weight in Kg
+    BMXBMI,     #BMI
+    BPXOSY1     #Blood Pressure
+  )
+
+```
+
+```{r}
+NHANES <- merged_clean %>%
+  rename(
+    Gender              = RIAGENDR,
+    AgeYears            = RIDAGEYR,
+    RaceEthnicity       = RIDRETH1,
+    EducationLevel      = DMDEDUC2,
+    MaritalStatus       = DMDMARTZ,
+    SmokingStatus       = SMQ040,
+    BMI                 = BMXBMI,
+    TotalCholesterol    = LBXTC,
+    FamilyIncomeRatio   = INDFMPIR,
+    Weight_kg           = BMXWT,
+    BloodPressure     = BPXOSY1 ,
+    AgeCat            = DMDHRAGZ,
+    YN_BP            = BPQ020
+  )
+
+
+```
+
+
+```{r}
+
+NHANES <- NHANES %>%
+mutate(
+    HighBMI = ifelse(BMI >= 30, 1, 0),
+    
+    AgeGroup = cut(AgeYears,
+                   breaks = seq(20, 80, by = 10),
+                   labels = paste(seq(20,70,10), seq(29,79,10), sep = "-"),
+                  include.lowest = TRUE),
+
+    IncomeGroup = case_when(
+      FamilyIncomeRatio < 1 ~ "0-1",
+      FamilyIncomeRatio < 2 ~ "1-2",
+      FamilyIncomeRatio < 3 ~ "2-3",
+      FamilyIncomeRatio < 4 ~ "3-4",
+      FamilyIncomeRatio < 5 ~ "4-5",
+      FamilyIncomeRatio == 5 ~ "5+",
+      TRUE ~ NA_character_
+    )
+  )
+
+bmi_summary <- NHANES %>%
+  drop_na(AgeGroup, IncomeGroup, HighBMI) %>%
+  group_by(AgeGroup, IncomeGroup) %>%
+  summarise(
+    Prevalence = mean(HighBMI, na.rm = TRUE),
+    N = n(),
+    .groups = "drop"
+  )
+
+line_chart<-ggplot(bmi_summary, aes(x = AgeGroup, y = Prevalence, 
+                        color = IncomeGroup, group = IncomeGroup)) +
+  geom_line(linewidth = 1.2) +
+  geom_point(size = 2) +
+  scale_y_continuous(labels = scales::percent_format(accuracy = 1)) +
+  labs(title = "Age Trajectories of High BMI Prevalence by Income",
+       subtitle = "Obesity prevalence rises with age, disproportionately among lower-income groups (0-1",
+       x = "Age Group", y = "Prevalence of High BMI (≥30)") +
+  theme_minimal(base_size = 14) +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+```
+
+
+```{r}
+boxplot<-ggplot(NHANES%>%drop_na(EducationLevel,BMI),
+                aes(x = EducationLevel, y = BMI, fill = EducationLevel)) +
+  geom_boxplot(alpha = 0.6, outlier.shape = NA) +  
+  geom_jitter(aes(color = EducationLevel), width = 0.2, alpha = 0.4, size = 1.5) + 
+  labs(title = "BMI Distributions Across Education Levels",
+       subtitle = "Education gradient in obesity risk: higher BMI prevalence among lower education groups",
+       x = "Education Level", y = "BMI") +
+  theme_minimal(base_size = 14) +
+  theme(legend.position = "none",
+        axis.text.x = element_text(angle = 45, hjust = 1)
+      )
+```
+
+
+```{r}
+bpstrat<-NHANES%>%
+  drop_na(RaceEthnicity,Gender,BloodPressure)%>%
+  group_by(RaceEthnicity,Gender)%>%
+  summarise(
+    meanBP = mean(BloodPressure, na.rm = TRUE),
+    N = n(),
+    .groups = "drop"
+  )
+
+dodge<-position_dodge(width=0.9)
+
+BP_Plot<-ggplot(bpstrat, aes(x = RaceEthnicity, y = meanBP, fill = Gender)) +
+  geom_col(position=dodge) +  
+  labs(title = "Grouped Bar plot of Mean Systolic BP across Race/Ethnicity and Gender Groups",
+       x = "Race", y = "Mean Systolic Blood Pressure (mmHg)", fill = "Gender")
+  
+```
+
+```{r}
+alluvial_data <- NHANES %>%
+  drop_na(SmokingStatus, MaritalStatus, YN_BP)%>%
+  group_by(SmokingStatus, MaritalStatus, YN_BP) %>%
+  summarise(N = n(), .groups = "drop")
+
+
+alluvial_plot<-ggplot(alluvial_data,
+       aes(axis1 = SmokingStatus,
+           axis2 = MaritalStatus,
+           axis3 = YN_BP,
+           y = N)) +
+  geom_alluvium(aes(fill = SmokingStatus), width = 1/12) +
+  geom_stratum(width = 1/12, fill = "gray90", color = "gray40") +
+  geom_text(stat = "stratum", aes(label = after_stat(stratum)), size = 3.5) +
+  labs(title = "Flows of Smoking Status and Income into Hypertension",
+       subtitle = "Alluvial plot shows how smoking, marital status, and high blood pressure combine to shape hypertension risk",
+       x = "Categories", y = "Number of Individuals") +
+  theme_minimal(base_size = 14) +
+  theme(legend.position = "top")
+```
+
+```{r}
+cholheat <- NHANES %>%
+  drop_na(RaceEthnicity, EducationLevel, TotalCholesterol)%>%
+  group_by(RaceEthnicity, EducationLevel) %>%
+  summarise(
+    MeanChol = mean(TotalCholesterol, na.rm=TRUE),
+    N = n(), .groups = "drop")
+
+heatmap<-ggplot(cholheat, aes(x = EducationLevel, y = RaceEthnicity, fill = MeanChol)) +
+  geom_tile(color="white") +  
+  scale_fill_gradient(low="#faebd7", high="red" ) + 
+  labs(title = "Mean Total Cholesterol by Race and Educational Level",
+       subtitle = "Higher Cholesterol Levels appear in specific race-education groups",
+       x = "Education Level", y = "Race/Ethnicity", fill="Mean Cholesterol (mg/dL")
+  
+```
+
